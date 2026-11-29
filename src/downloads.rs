@@ -40,15 +40,102 @@ struct State {
     folder: PathBuf,
 }
 
+fn save_index(st: &State) -> anyhow::Result<()> {
+    let part = st.file.with_extension("json.part");
+    std::fs::write(&part, serde_json::to_vec(&st.index)?)?;
+    std::fs::rename(part, &st.file)?;
+    Ok(())
+}
+
 static STATE: LazyLock<RwLock<State>> =
     LazyLock::new(|| RwLock::new(State { index: HashMap::new(), file: PathBuf::new(), folder: default_folder() }));
 
-/// Music\ytm-rs.
+#[derive(Clone, Default)]
+pub struct Progress {
+    pub title: String,
+    pub finished: usize,
+    pub total: usize,
+    pub failed: usize,
+    pub stopping: bool,
+}
+
+static PROGRESS: RwLock<Option<Progress>> = RwLock::new(None);
+
+pub fn progress() -> Option<Progress> {
+    PROGRESS.read().unwrap().clone()
+}
+
+/// Finish the current song (including its lyrics), then stop the batch.
+pub fn stop_after_current() {
+    if let Some(p) = PROGRESS.write().unwrap().as_mut() {
+        p.stopping = true;
+    }
+}
+
+/// Keep playlist order, but download repeated songs only once.
+pub fn unique_tracks(tracks: Vec<Track>) -> Vec<Track> {
+    let mut seen = std::collections::HashSet::new();
+    tracks.into_iter().filter(|t| !t.id.is_empty() && seen.insert(t.id.clone())).collect()
+}
+
+/// One serialized download job. Dropping the guard also stops the Android service,
+/// including when a request fails or panics.
+pub struct Job;
+
+impl Job {
+    pub fn begin(title: &str) -> Self {
+        *PROGRESS.write().unwrap() = Some(Progress { title: title.to_owned(), ..Default::default() });
+        Self::notify();
+        Self
+    }
+
+    pub fn update(&self, title: &str, finished: usize, total: usize, failed: usize) {
+        if let Some(p) = PROGRESS.write().unwrap().as_mut() {
+            p.title = title.to_owned();
+            p.finished = finished;
+            p.total = total;
+            p.failed = failed;
+        }
+        Self::notify();
+    }
+
+    pub fn stopping(&self) -> bool {
+        progress().is_some_and(|p| p.stopping)
+    }
+
+    fn notify() {
+        #[cfg(target_os = "android")]
+        if let Some(p) = progress() {
+            crate::android::call("downloadProgress", "(Ljava/lang/String;II)V", |env| {
+                Ok(vec![
+                    crate::android::jstr(env, &p.title)?,
+                    jni::objects::JValueOwned::Int(p.finished.min(i32::MAX as usize) as i32),
+                    jni::objects::JValueOwned::Int(p.total.min(i32::MAX as usize) as i32),
+                ])
+            });
+        }
+    }
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        *PROGRESS.write().unwrap() = None;
+        #[cfg(target_os = "android")]
+        crate::android::call("downloadFinished", "()V", |_| Ok(vec![]));
+    }
+}
+
+/// Desktop: Music/ytm-rs. Android: permission-free private files/downloads.
 pub fn default_folder() -> PathBuf {
-    let base = directories::UserDirs::new()
-        .and_then(|u| u.audio_dir().map(Path::to_path_buf).or_else(|| Some(u.home_dir().join("Music"))))
-        .unwrap_or_else(|| PathBuf::from("."));
-    base.join("ytm-rs")
+    #[cfg(target_os = "android")]
+    return crate::android::data_dir().join("downloads");
+    #[cfg(not(target_os = "android"))]
+    {
+        let base = directories::UserDirs::new()
+            .and_then(|u| u.audio_dir().map(Path::to_path_buf).or_else(|| Some(u.home_dir().join("Music"))))
+            .unwrap_or_else(|| PathBuf::from("."));
+        base.join("ytm-rs")
+    }
 }
 
 /// Load the index; `folder` is the saved setting (empty for the default).
@@ -58,7 +145,8 @@ pub fn init(data_dir: &Path, folder: &str) {
     let mut st = STATE.write().unwrap();
     st.index = index;
     st.file = file;
-    st.folder = if folder.is_empty() { default_folder() } else { PathBuf::from(folder) };
+    // Never restore a desktop path or a stale private path on Android.
+    st.folder = if cfg!(target_os = "android") || folder.is_empty() { default_folder() } else { PathBuf::from(folder) };
 }
 
 pub fn folder() -> PathBuf {
@@ -73,7 +161,7 @@ pub fn set_folder(folder: PathBuf) {
 pub fn pick_folder(ctx: &egui::Context) {
     let ctx = ctx.clone();
     std::thread::spawn(move || {
-        // Android: no picker yet (downloads are out of the port's scope).
+        // Android uses private storage until a document-tree picker is implemented.
         #[cfg(target_os = "android")]
         let picked: Option<PathBuf> = None;
         #[cfg(not(target_os = "android"))]
@@ -92,7 +180,7 @@ pub fn open_folder() {
     let _ = std::process::Command::new("explorer").arg(dir).spawn();
     #[cfg(target_os = "macos")]
     let _ = std::process::Command::new("open").arg(dir).spawn();
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(target_os = "linux")]
     let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
 }
 
@@ -108,7 +196,7 @@ pub fn show_file(path: &Path) {
     let _ = std::process::Command::new("open").arg("-R").arg(path).spawn();
     // Linux: the file manager's ShowItems selects it (Nautilus, Dolphin, Nemo, …);
     // without one, just open the folder.
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(target_os = "linux")]
     {
         let uri = url::Url::from_file_path(path).map(|u| u.to_string()).unwrap_or_default();
         let shown = std::process::Command::new("dbus-send")
@@ -184,8 +272,8 @@ pub fn set_plays(video_id: &str, plays: u64) {
     let mut st = STATE.write().unwrap();
     let Some(t) = st.index.get_mut(video_id).and_then(|e| e.track.as_mut()) else { return };
     t.plays = Some(plays);
-    if let Ok(json) = serde_json::to_vec(&st.index) {
-        let _ = std::fs::write(&st.file, json);
+    if let Err(e) = save_index(&st) {
+        log::warn!("couldn't save download play count: {e:#}");
     }
 }
 
@@ -197,9 +285,19 @@ pub fn duration(video_id: &str) -> Option<u32> {
 
 /// Where a song's lyrics are kept: `<data dir>/lyrics/<video id>.json`.
 fn lyrics_file(video_id: &str) -> Option<PathBuf> {
+    sidecar(video_id, "lyrics", "json")
+}
+
+fn sidecar(video_id: &str, folder: &str, extension: &str) -> Option<PathBuf> {
     let id: String = video_id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
-    let dir = STATE.read().unwrap().file.parent()?.join("lyrics");
-    (!id.is_empty()).then(|| dir.join(format!("{id}.json")))
+    let dir = STATE.read().unwrap().file.parent()?.join(folder);
+    (!id.is_empty()).then(|| dir.join(format!("{id}.{extension}")))
+}
+
+/// Keep the animated backdrop available even if the HTTP thumbnail cache is cleared.
+pub fn saved_cover(video_id: &str) -> Option<Vec<u8>> {
+    path(video_id)?;
+    std::fs::read(sidecar(video_id, "covers", "img")?).ok()
 }
 
 /// The lyrics saved for a downloaded song, every source that had them.
@@ -274,6 +372,12 @@ pub fn save(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>,
         audio[8..12].copy_from_slice(b"M4A ");
     }
     std::fs::write(&part, &audio)?;
+    if let Some(bytes) = &cover
+        && let Some(file) = sidecar(&t.id, "covers", "img")
+        && let Err(e) = std::fs::create_dir_all(file.parent().unwrap()).and_then(|_| std::fs::write(&file, bytes))
+    {
+        log::warn!("couldn't save the cover of {}: {e}", t.id);
+    }
     if ext == "m4a"
         && let Err(e) = tag(&part, t, cover)
     {
@@ -284,9 +388,14 @@ pub fn save(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>,
     let mut st = STATE.write().unwrap();
     let song = stands_for.is_some().then(|| t.clone());
     let track = Some(t.clone());
-    st.index.insert(t.id.clone(), Entry { path: path.clone(), duration_ms, loudness_db, stands_for, song, track });
-    if let Ok(json) = serde_json::to_vec(&st.index) {
-        let _ = std::fs::write(&st.file, json);
+    let previous = st.index.insert(t.id.clone(), Entry { path: path.clone(), duration_ms, loudness_db, stands_for, song, track });
+    if let Err(e) = save_index(&st) {
+        if let Some(previous) = previous {
+            st.index.insert(t.id.clone(), previous);
+        } else {
+            st.index.remove(&t.id);
+        }
+        return Err(e);
     }
     Ok(path)
 }
@@ -336,6 +445,72 @@ fn tag(path: &Path, t: &Track, cover: Option<Vec<u8>>) -> anyhow::Result<()> {
 mod tests {
     use super::*;
     use crate::model::Link;
+
+    fn track(id: &str) -> Track {
+        Track {
+            id: id.to_owned(), title: format!("Song {id}"), artists: Vec::new(),
+            album: None, duration: Some(5), thumbs: Vec::new(), track_nr: None,
+            plays: None, music_video: false,
+        }
+    }
+
+    #[test]
+    fn playlist_downloads_are_unique_and_keep_order() {
+        let songs = unique_tracks(vec![track("b"), track("a"), track("b"), track(""), track("c")]);
+        assert_eq!(songs.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["b", "a", "c"]);
+    }
+
+    #[test]
+    fn job_reports_progress_and_stops_cleanly() {
+        let job = Job::begin("Playlist");
+        assert!(!job.stopping());
+        job.update("Song", 2, 10, 1);
+        let p = progress().unwrap();
+        assert_eq!((p.finished, p.total, p.failed), (2, 10, 1));
+        stop_after_current();
+        assert!(job.stopping());
+        drop(job);
+        assert!(progress().is_none());
+    }
+
+    #[test]
+    fn downloaded_audio_and_word_timings_survive_reloading() {
+        use crate::lyrics::{Line, Lyrics, Part, Provider, Sync};
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target").join(format!(
+            "download-test-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let folder = dir.join("music");
+        init(&dir, folder.to_str().unwrap());
+        let t = track("offline");
+        let audio = b"test webm audio";
+        let file = save(&t, audio, 5000, Some(-7.0), Some(vec![1, 2, 3]), None).unwrap();
+        let part = Part { start: 1000, dur: 750, text: "Hello".into(), bg: false };
+        let lyrics = LyricsSet { sources: vec![Lyrics {
+            lines: vec![Line { start: 1000, dur: 1500, text: "Hello".into(), parts: vec![part.clone()], ..Default::default() }],
+            sync: Sync::Word, provider: Provider::UnisonWord, language: Some("en".into()), songwriters: Vec::new(),
+        }] };
+        save_lyrics(&t.id, &lyrics);
+        init(&dir, folder.to_str().unwrap());
+        assert_eq!(path(&t.id), Some(file.clone()));
+        assert_eq!(all()[0].title, t.title);
+        assert_eq!(duration(&t.id), Some(5));
+        assert!(open(&t.id).is_some());
+        assert_eq!(saved_cover(&t.id), Some(vec![1, 2, 3]));
+        let saved = saved_lyrics(&t.id).unwrap();
+        assert_eq!(saved.sources[0].lines[0].parts, [part]);
+        std::fs::remove_file(file).unwrap();
+        assert!(path(&t.id).is_none());
+        assert!(saved_lyrics(&t.id).is_none());
+        assert!(all().is_empty());
+        // A failed index commit must not be reported as a successful download.
+        std::fs::remove_file(dir.join("downloads.json")).unwrap();
+        std::fs::create_dir(dir.join("downloads.json")).unwrap();
+        assert!(save(&track("not-indexed"), audio, 5000, None, None, None).is_err());
+        assert!(path("not-indexed").is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn file_names_are_safe_on_windows() {

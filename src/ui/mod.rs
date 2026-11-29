@@ -122,6 +122,7 @@ pub enum Action {
     /// A song of your own playlist dragged to the gap between rows, if `id` is still at `from`.
     PlaylistMove { from: usize, gap: usize, id: String },
     Download(Track),
+    DownloadCollection(Target),
     NewPlaylist(Vec<Track>),
     EditPlaylist,
     /// The open playlist's collaboration settings.
@@ -480,6 +481,7 @@ impl App {
         storage: Option<&dyn eframe::Storage>,
     ) -> Self {
         let get = |k: &str| storage.and_then(|s| s.get_string(k));
+        mobile::set_reduced_lyrics(get("reduced_lyrics").is_some_and(|v| v == "1"));
         // Dev hook: YTM_FONT=<font name> tries a font without saving it.
         theme::set_font_choice(&dev_var("YTM_FONT").map(str::to_owned).or_else(|| get("font")).unwrap_or_default());
         let discord_enabled = get("discord_enabled").is_none_or(|v| v == "1");
@@ -628,9 +630,8 @@ impl App {
             appearance: theme::Appearance::from_key(&dev_var("YTM_APPEARANCE").map(str::to_owned).or_else(|| get("appearance")).unwrap_or_default()),
             custom_accent: get("custom_accent").and_then(|v| crate::preset::hex(&v)),
             accent_controls: get("accent_controls").is_some_and(|v| v == "1"),
-            // Android: a still background (both settings are hidden there).
-            anim_bg: !cfg!(target_os = "android") && get("anim_bg").is_none_or(|v| v == "1"),
-            reactive_bg: !cfg!(target_os = "android") && get("reactive_bg").is_none_or(|v| v == "1"),
+            anim_bg: get("anim_bg").is_none_or(|v| v == "1"),
+            reactive_bg: get("reactive_bg").is_none_or(|v| v == "1"),
             sponsorblock: get("sponsorblock").is_some_and(|v| v == "1"),
             crossfade: get("crossfade").is_some_and(|v| v == "1"),
             handoff: false,
@@ -1296,6 +1297,7 @@ impl eframe::App for App {
         }
         storage.set_string("accent_controls", b(self.accent_controls));
         storage.set_string("anim_bg", b(self.anim_bg));
+        storage.set_string("reduced_lyrics", b(mobile::reduced_lyrics()));
         storage.set_string("reactive_bg", b(self.reactive_bg));
         storage.set_string("sponsorblock", b(self.sponsorblock));
         storage.set_string("crossfade", b(self.crossfade));

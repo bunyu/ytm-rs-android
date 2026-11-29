@@ -198,6 +198,17 @@ impl App {
                     self.downloads = Some(crate::downloads::all());
                 }
             }
+            Resp::DownloadsFinished { done, skipped, failed, stopped } => {
+                self.toast(format!(
+                    "{}: {done} downloaded, {skipped} already saved, {} failed{}",
+                    if stopped { "Downloads stopped" } else { "Downloads complete" },
+                    failed.len(),
+                    if failed.is_empty() { String::new() } else { format!(": {}", failed.join(", ")) },
+                ));
+                if self.page == Page::Library(LibTab::Downloads) {
+                    self.downloads = Some(crate::downloads::all());
+                }
+            }
             Resp::Uploaded { done, failed } => {
                 let songs = |n: usize| if n == 1 { "1 song".to_owned() } else { format!("{n} songs") };
                 self.toast(match (done, failed.len()) {

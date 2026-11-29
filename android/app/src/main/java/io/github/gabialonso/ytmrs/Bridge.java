@@ -100,6 +100,15 @@ public final class Bridge {
         });
     }
 
+    /** A separate data-sync service: downloads must not depend on music playing. */
+    public static void downloadProgress(String title, int finished, int total) {
+        main.post(() -> DownloadService.progress(app, title, finished, total));
+    }
+
+    public static void downloadFinished() {
+        main.post(() -> DownloadService.finish(app));
+    }
+
     // ------------------------------------------------------------ Java → Rust
 
     static final int LOGIN_OK = 0, LOGIN_CANCELLED = 1, LOGIN_FAILED = 2;
@@ -118,6 +127,8 @@ public final class Bridge {
 
     /** Stop playback before the process is killed (swiped from Recents). */
     static native void onClosing();
+
+    static native void onDownloadTimeout();
 
     static final int KEY_BACKSPACE = 0, KEY_ENTER = 1, KEY_DELETE = 2;
 

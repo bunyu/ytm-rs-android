@@ -53,6 +53,8 @@ pub enum Req {
     /// Save a song's audio to the downloads folder. `for_video`: the music video it's the
     /// song version of, which then plays it from the file (offline too).
     Download { track: Track, for_video: Option<String> },
+    /// Fetch the complete collection, not just the rows currently loaded by the UI.
+    DownloadCollection(Target),
     Lyrics(Track),
     /// SponsorBlock's parts of a video to skip.
     Segments { video_id: String },
@@ -118,6 +120,7 @@ impl Req {
             Req::ServerQueue => "Queue from other devices",
             Req::Upload(_) => "Upload",
             Req::Download { .. } => "Download",
+            Req::DownloadCollection(_) => "Download collection",
             Req::Lyrics(_) => "Lyrics",
             Req::Segments { .. } => "SponsorBlock",
             Req::LyricsExtras { .. } => "Translation",
@@ -285,6 +288,7 @@ pub enum Resp {
     /// Upload finished: how many files went up, and which failed.
     Uploaded { done: usize, failed: Vec<String> },
     Downloaded { title: String, path: PathBuf },
+    DownloadsFinished { done: usize, skipped: usize, failed: Vec<String>, stopped: bool },
     /// Every source's lyrics for a song (empty when nobody has them).
     Lyrics { video_id: String, lyrics: LyricsSet },
     Segments { video_id: String, segments: Vec<crate::sponsorblock::Segment> },
@@ -475,6 +479,10 @@ pub async fn like_many(api: &ytmapi::Api, ids: Vec<String>, like: bool, mut prog
 /// A video id and its stream buffer.
 type StreamSlot = Arc<std::sync::Mutex<Option<(String, Arc<Shared>)>>>;
 type SongCell = Arc<tokio::sync::OnceCell<Option<Track>>>;
+
+// A playlist must not start hundreds of simultaneous buffers, or race a song's
+// tagging/index writes. Shared by single-song and collection requests.
+static DOWNLOAD_TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// How long a play waits for a music video's song version before playing the video.
 const PLAY_SONG_WAIT: std::time::Duration = std::time::Duration::from_millis(2500);
@@ -762,7 +770,14 @@ impl Backend {
                 Req::Art { key, url } => {
                     // The backdrop is a 64 px blur; fetch near that, not the 544 px art.
                     let url = model::sized(&url, 2 * crate::art::SIZE);
-                    let bytes = self.http().get(&url).send().await?.error_for_status()?.bytes().await?;
+                    let saved = tokio::task::spawn_blocking({
+                        let key = key.clone();
+                        move || crate::downloads::saved_cover(&key)
+                    }).await?;
+                    let bytes = match saved {
+                        Some(bytes) => bytes::Bytes::from(bytes),
+                        None => self.http().get(&url).send().await?.error_for_status()?.bytes().await?,
+                    };
                     let art = tokio::task::spawn_blocking(move || crate::art::process(&bytes)).await??;
                     Resp::Art { key, art }
                 }
@@ -786,14 +801,58 @@ impl Backend {
                     Resp::PlayQueue { target, title, tracks }
                 }
                 Req::Download { track: t, for_video } => {
+                    let _turn = DOWNLOAD_TURN.lock().await;
+                    let job = crate::downloads::Job::begin(&t.title);
+                    job.update(&t.title, 0, 1, 0);
                     let path = self.download(&t, for_video).await?;
-                    // Its lyrics too, for offline; the download is done without waiting for them.
-                    let (this, song) = (self.clone(), t.clone());
-                    tokio::spawn(async move {
-                        let found = this.lyrics_for(&song).await.sources.len();
-                        log::info!("download {}: lyrics from {found} source(s) kept", song.id);
-                    });
+                    // Do not stop the foreground service before offline lyrics are saved.
+                    self.lyrics_for(&t).await;
                     Resp::Downloaded { title: t.title, path }
+                }
+                Req::DownloadCollection(target) => {
+                    let _turn = DOWNLOAD_TURN.lock().await;
+                    let job = crate::downloads::Job::begin("Loading collection…");
+                    let tracks = match target {
+                        Target::Album(id) => ytm::album(api, &id).await?.tracks,
+                        Target::Playlist(id) => ytm::playlist(api, &id, me, None).await?.tracks,
+                        Target::Song(t) => vec![t],
+                        Target::Artist(_) => anyhow::bail!("Download an album or playlist instead"),
+                    };
+                    let tracks = crate::downloads::unique_tracks(tracks);
+                    let total = tracks.len();
+                    let (mut done, mut skipped, mut failed) = (0, 0, Vec::new());
+                    for (i, t) in tracks.into_iter().enumerate() {
+                        if job.stopping() { break; }
+                        job.update(&t.title, i, total, failed.len());
+                        self.wake();
+                        if crate::downloads::path(&t.id).is_some() {
+                            // An earlier run may have stopped after audio but before lyrics.
+                            if crate::downloads::saved_lyrics(&t.id).is_none() {
+                                self.lyrics_for(&t).await;
+                            }
+                            skipped += 1;
+                        } else {
+                            let mut result = self.download(&t, None).await;
+                            if result.is_err() && !job.stopping() {
+                                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                                result = self.download(&t, None).await;
+                            }
+                            match result {
+                                Ok(path) => {
+                                    self.lyrics_for(&t).await;
+                                    done += 1;
+                                    let _ = self.tx.send(Resp::Downloaded { title: t.title.clone(), path });
+                                }
+                                Err(e) => {
+                                    log::warn!("download {} failed: {e:#}", t.id);
+                                    failed.push(t.title.clone());
+                                }
+                            }
+                        }
+                        job.update(&t.title, i + 1, total, failed.len());
+                        self.wake();
+                    }
+                    Resp::DownloadsFinished { done, skipped, failed, stopped: job.stopping() }
                 }
                 Req::Play { video_id, generation, at, report, song_of, song } => match self.start_playback(&video_id, song_of.as_ref(), song, generation, at, report).await {
                     Ok(()) => return Ok(None),

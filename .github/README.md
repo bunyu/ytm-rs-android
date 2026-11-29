@@ -37,9 +37,41 @@ app's private storage.
 - A phone layout: tabs and a mini player at the bottom, Now playing full screen, swipe
   gestures, the system Back button.
 
-Left out on purpose: themes other than the default one, music videos, uploads and
-downloads, Spotify import, Discord, Last.fm, jams, auto-update (check the releases page)
-and choosing the output device.
+### Local extension: downloads and desktop effects
+
+This working branch adds features beyond the published v0.1.0 APK:
+
+- Song menu → **Download**, and album/playlist menu → **Download all**. The full
+  playlist is fetched, not just the rows currently visible. Duplicate and already
+  downloaded songs are skipped, failed songs get one retry, and other songs continue.
+- **Library → Downloads** shows saved songs, batch progress and **Stop after this song**.
+  A separate foreground download notification means playback need not be running.
+- Audio, metadata and available timed lyrics are kept in the app's private storage.
+  Saved songs and lyrics work offline without signing in. Uninstalling deletes them;
+  exporting to shared Music storage is not implemented.
+- Desktop themes, animated album-art backgrounds, audio-reactive pulse, lyric blur
+  and word glow are enabled. Settings → Lyrics → **Reduce lyric effects** disables
+  expensive blur/glow on slower phones. Background animation and pulse have their
+  own switches under Appearance.
+
+These changes still need an Android build and real-device testing. The published APK
+linked above **does not include them**. Use `android/build.sh release` after installing
+the build dependencies, or run the **Android APK** workflow in your own GitHub fork
+and download its artifact. Without a release keystore the build is debug-signed; it
+may not install over the original author's APK. Uninstalling that APK loses its data.
+
+Downloads are not resumed automatically after process death or swiping the app out of
+Recents. Re-running **Download all** skips completed songs. Android 15+ imposes a
+six-hour background data-sync limit; when reached, the service stops and the batch is
+asked to stop after the current song. Lyrics depend on provider availability, and
+desktop effects have not yet been profiled on a phone.
+
+For now, playlist downloads save the tracks into the shared Downloads list. Offline
+playlist grouping/order and automatic syncing of newly added playlist songs are not
+implemented.
+
+Still omitted: music videos, uploads, Spotify import, Discord, Last.fm, jams,
+auto-update (check the releases page) and choosing the output device.
 
 ## Versions
 

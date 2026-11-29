@@ -12,6 +12,7 @@ The same egui app, built as `libytm_rs.so` and run by a `NativeActivity`. The Ja
 | `TextInput` | The on-screen keyboard for egui's text fields |
 | `Player` | MediaSession (lock screen, headset), audio focus, unplugged headphones, wake/Wi-Fi locks |
 | `PlaybackService` | Foreground service while music plays, and the media notification |
+| `DownloadService` | Separate data-sync foreground service and progress notification for downloads |
 
 On the Rust side `src/lib.rs` (Android only; empty on desktop) declares the same modules
 as `main.rs`, with Android versions of the desktop-only ones in `src/android/`. The phone
@@ -42,5 +43,9 @@ Release builds are signed with the key `keystore.properties` names (`storeFile`,
 
 - Swiping the app away from Recents ends it, music included: winit can make only one
   event loop per process, so the Rust side can't start over without a new process.
-- No themes beyond the default, no Spotify/jam/Last.fm/Discord/translation/SponsorBlock,
-  no video, uploads or downloads.
+- No Spotify/jam/Last.fm/Discord/translation/SponsorBlock, video or uploads.
+- Downloads use private storage, not the public Music folder; uninstalling removes
+  them. Run an interrupted batch again to skip finished songs. There is no durable
+  queue or automatic process-death recovery.
+- Full desktop visual effects need real-device performance testing. Reduce lyric
+  effects and disable background animation/pulse if needed.

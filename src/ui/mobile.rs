@@ -401,7 +401,14 @@ pub(super) fn pace(app: &App, ctx: &egui::Context) -> bool {
     }
     if app.playing() || app.buffering {
         let lyrics = app.np_open && app.np_tab == NpTab::Lyrics && !app.no_lyrics();
-        let ms = if lyrics || widgets::equalizer_shown(ctx) { 33 } else { 500 };
+        let moving = !app.default_theme && (app.anim_bg || app.reactive_bg);
+        let ms = if lyrics || widgets::equalizer_shown(ctx) || (moving && app.np_open) {
+            33
+        } else if moving {
+            66
+        } else {
+            500
+        };
         ctx.request_repaint_after(std::time::Duration::from_millis(ms));
     }
     true
@@ -454,19 +461,15 @@ pub(super) fn hidden_setting(title: &str) -> bool {
         "Window",
         "App icon",
         "Updates",
-        "Downloads",
         "Keyboard shortcuts",
         "Connections",
         "Import",
-        "Themes",
         "Output device",
         "Show music videos",
         "Ambient light",
         "Windows proxy",
         "Zoom",
         "Logarithmic volume",
-        "Animated background",
-        "Pulse with the music",
     ];
     cfg!(target_os = "android") && HIDDEN.contains(&title)
 }
@@ -668,11 +671,19 @@ pub(super) fn hover(on: bool) -> bool {
     on && !cfg!(target_os = "android")
 }
 
-/// The lyrics' look on Android: no blurred lines. Each blur is a Gaussian worked out on
-/// the CPU, again on every frame a line's blur or size changes, too slow at a phone's
-/// pixel density. (The words' glow is off too: `YTM_LYR_OFF`, set in `android_main`.)
+static REDUCED_LYRICS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(super) fn reduced_lyrics() -> bool {
+    cfg!(target_os = "android") && REDUCED_LYRICS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub(super) fn set_reduced_lyrics(reduced: bool) {
+    REDUCED_LYRICS.store(reduced, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Full desktop effects by default, with an opt-in cheaper mode for slower phones.
 pub(super) fn lyric_style(s: &'static crate::preset::LyricStyle) -> std::borrow::Cow<'static, crate::preset::LyricStyle> {
-    if !cfg!(target_os = "android") {
+    if !reduced_lyrics() {
         return std::borrow::Cow::Borrowed(s);
     }
     let mut s = s.clone();

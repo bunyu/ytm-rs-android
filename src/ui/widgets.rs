@@ -513,12 +513,12 @@ pub fn song_actions(ui: &mut Ui, t: &Track, liked: bool, remove: Option<usize>, 
     }
     match crate::downloads::path(&t.id) {
         Some(path) => {
-            if menu_action(ui, Some(icon::FOLDER_OPEN), "Show in folder") {
+            if cfg!(target_os = "android") {
+                ui.label("Downloaded • available offline");
+            } else if menu_action(ui, Some(icon::FOLDER_OPEN), "Show in folder") {
                 crate::downloads::show_file(&path);
             }
         }
-        // No downloads in the Android build.
-        None if cfg!(target_os = "android") => {}
         None => {
             if menu_action(ui, Some(icon::DOWNLOAD), "Download") {
                 acts.push(Action::Download(t.clone()));

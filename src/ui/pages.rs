@@ -666,6 +666,9 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                         if widgets::menu_action(ui, Some(icon::LINK), "Share") {
                             acts.push(Action::Share(target.clone()));
                         }
+                        if widgets::menu_action(ui, Some(icon::DOWNLOAD), "Download all") {
+                            acts.push(Action::DownloadCollection(target.clone()));
+                        }
                         if own {
                             if widgets::menu_action(ui, Some(icon::SETTINGS), "Edit") { acts.push(Action::EditPlaylist); }
                             if widgets::menu_action(ui, Some(icon::USERS), "Collaborate") { acts.push(Action::Collaborate); }
@@ -797,7 +800,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
         ];
         for (t, label) in tabs {
             // No uploads or downloads in the Android build.
-            if cfg!(target_os = "android") && matches!(t, LibTab::Uploads | LibTab::Downloads) {
+            if cfg!(target_os = "android") && t == LibTab::Uploads {
                 continue;
             }
             if chip(ui, label, tab == t).clicked() {
@@ -873,6 +876,19 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
             list(ui, &rows, &app.liked, up, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false }, &mut app.actions);
         }
         LibTab::Downloads => {
+            if let Some(p) = crate::downloads::progress() {
+                ui.label(format!("Downloading: {} • {}/{} • {} failed", p.title, p.finished, p.total, p.failed));
+                if p.total > 0 {
+                    ui.add(egui::ProgressBar::new(p.finished as f32 / p.total as f32));
+                }
+                if p.stopping {
+                    ui.label("Stopping after the current song…");
+                } else if pill(ui, "Stop after this song", None, false).clicked() {
+                    crate::downloads::stop_after_current();
+                }
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+                ui.add_space(12.0);
+            }
             let Some(songs) = &app.downloads else { return };
             ui.horizontal(|ui| {
                 if !songs.is_empty() {
@@ -885,7 +901,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                         app.actions.push(Action::Play(t, 0));
                     }
                 }
-                if pill(ui, "Open folder", Some(icon::FOLDER_OPEN), false).clicked() {
+                if !cfg!(target_os = "android") && pill(ui, "Open folder", Some(icon::FOLDER_OPEN), false).clicked() {
                     crate::downloads::open_folder();
                 }
                 if !songs.is_empty() {
@@ -895,7 +911,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
             });
             ui.add_space(6.0);
             ui.label(
-                RichText::new("Songs saved on this computer. They play from their files, so they work offline and without signing in.")
+                RichText::new("Saved songs play from their files, offline and without signing in. Timed lyrics are saved when available.")
                     .font(theme::regular(13.0))
                     .color(theme::text_dim()),
             );
@@ -1385,6 +1401,10 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
 /// Settings › Downloads.
 fn settings_downloads(ui: &mut Ui) {
     settings_section(ui, "Downloads", None, Some("Download songs from their menu. They're saved at the best quality your account gets, tagged with their cover art, and play from the file, even offline."), |ui| {
+        if cfg!(target_os = "android") {
+            ui.label("Downloads and timed lyrics stay in this app's private storage. No storage permission is needed. Uninstalling the app deletes them.");
+            return;
+        }
         let folder = crate::downloads::folder().display().to_string();
         setting_row(ui, "Download folder", Some(&folder), |ui| {
             if pill(ui, "Change", None, false).clicked() {
@@ -1401,6 +1421,15 @@ fn settings_downloads(ui: &mut Ui) {
 /// Settings › Lyrics: the better-lyrics extension's options.
 fn settings_lyrics(app: &mut App, ui: &mut Ui) {
     settings_section(ui, "Lyrics", None, None, |ui| {
+        if cfg!(target_os = "android") {
+            setting_row(ui, "Reduce lyric effects", Some("Turn off glow and line blur on slower phones. Word timing and movement are kept. Full desktop effects are on by default."), |ui| {
+                let mut reduced = super::mobile::reduced_lyrics();
+                if toggle(ui, &mut reduced, "Reduce lyric effects").changed() {
+                    super::mobile::set_reduced_lyrics(reduced);
+                }
+            });
+            divider(ui);
+        }
         setting_row(ui, "Romanization", Some("Japanese, Korean, Chinese, Cyrillic and other scripts in Latin letters. Timed with the lyrics when the source has it."), |ui| {
             toggle(ui, &mut app.show_roman, "Romanization");
         });

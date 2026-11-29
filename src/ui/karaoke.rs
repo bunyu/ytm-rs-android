@@ -2604,6 +2604,9 @@ impl Glow {
 
 /// Dev hook: YTM_LYR_OFF=glow,blur,view leaves those parts out (memory breakdowns).
 pub fn dev_off(what: &str) -> bool {
+    if super::mobile::reduced_lyrics() && matches!(what, "glow" | "blur") {
+        return true;
+    }
     static OFF: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     OFF.get_or_init(|| std::env::var("YTM_LYR_OFF").unwrap_or_default()).split(',').any(|x| x == what)
 }
