@@ -24,6 +24,7 @@ mod innertube;
 mod jsc;
 mod lyrics;
 mod model;
+mod network;
 mod opus;
 mod preset;
 mod stream;

@@ -21,6 +21,7 @@ mod login;
 mod lyrics;
 mod media;
 mod model;
+mod network;
 mod opus;
 mod preset;
 mod shader;

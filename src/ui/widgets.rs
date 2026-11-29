@@ -444,6 +444,14 @@ fn card_menu_contents(ui: &mut Ui, c: &Card, liked: bool, acts: &mut Vec<Action>
             if menu_action(ui, Some(icon::SHUFFLE), "Shuffle play") {
                 acts.push(Action::PlayCollection(t.clone(), true));
             }
+            if matches!(t, Target::Playlist(_) | Target::Album(_)) {
+                ui.add_enabled_ui(crate::network::online() && crate::downloads::progress().is_none(), |ui| {
+                    let label = if matches!(t, Target::Playlist(_)) { "Download playlist" } else { "Download album" };
+                    if menu_action(ui, Some(icon::DOWNLOAD), label) {
+                        acts.push(Action::DownloadCollection(t.clone()));
+                    }
+                });
+            }
             if menu_action(ui, None, "Open") {
                 acts.push(Action::Open(t.clone()));
             }

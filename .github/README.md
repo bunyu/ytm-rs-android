@@ -57,8 +57,10 @@ This working branch adds features beyond the published v0.1.0 APK:
 These changes still need an Android build and real-device testing. The published APK
 linked above **does not include them**. Use `android/build.sh release` after installing
 the build dependencies, or run the **Android APK** workflow in your own GitHub fork
-and download its artifact. Without a release keystore the build is debug-signed; it
-may not install over the original author's APK. Uninstalling that APK loses its data.
+and download its artifact. This fork's workflow now requires its permanent signing
+secrets and verifies the signing identity. See [Signing and updates](../android/SIGNING.md).
+Migrating from the first temporary-key test APK requires a one-time reinstall, which
+deletes local data. Later builds signed with the permanent key update normally.
 
 Downloads are not resumed automatically after process death or swiping the app out of
 Recents. Re-running **Download all** skips completed songs. Android 15+ imposes a

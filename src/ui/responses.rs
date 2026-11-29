@@ -199,6 +199,13 @@ impl App {
                 }
             }
             Resp::DownloadsFinished { done, skipped, failed, stopped } => {
+                if stopped && !crate::network::online() {
+                    self.toast("Downloads paused while offline. Start the playlist download again when connected; saved songs will be skipped.");
+                    if self.page == Page::Library(LibTab::Downloads) {
+                        self.downloads = Some(crate::downloads::all());
+                    }
+                    return;
+                }
                 self.toast(format!(
                     "{}: {done} downloaded, {skipped} already saved, {} failed{}",
                     if stopped { "Downloads stopped" } else { "Downloads complete" },
@@ -404,6 +411,15 @@ impl App {
             }
             Resp::LoggedIn(v) => self.on_logged_in(v, now),
             Resp::Error(e) => self.on_error(e),
+            Resp::Offline => {
+                self.loading = false;
+                self.home_loading = false;
+                self.radio_pending = false;
+                if let Some(h) = &mut self.home {
+                    h.loading_more = None;
+                    h.picks_loading = false;
+                }
+            }
         }
     }
 
@@ -506,6 +522,13 @@ impl App {
     fn on_play_error(&mut self, generation: u64, msg: String) {
         if generation == self.generation {
             self.buffering = false;
+            if !crate::network::online()
+                && self.current_id().is_none_or(|id| crate::downloads::path(id).is_none() && crate::downloads::song_for(id).is_none())
+            {
+                self.skip_streak = 0;
+                self.toast("This song isn't downloaded. Choose a saved song in Downloads.");
+                return;
+            }
             let title = self.current().map(|t| t.title.clone()).unwrap_or_default();
             let reason = if msg.contains("age-restricted") || msg.contains("confirm your age") {
                 "it's age-restricted".to_owned()

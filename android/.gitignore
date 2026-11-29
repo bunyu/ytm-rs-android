@@ -5,3 +5,6 @@ local.properties
 app/src/main/jniLibs/
 # The release key's location and passwords (the key itself lives outside the repo).
 keystore.properties
+*.jks
+*.keystore
+*.p12

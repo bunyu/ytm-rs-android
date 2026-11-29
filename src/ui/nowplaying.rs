@@ -32,6 +32,9 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
     // A phone's now playing fills the screen; its controls go over the bottom (mobile.rs).
     let full = if app.fullscreen || super::mobile::phone(ctx) { screen } else { Rect::from_min_max(screen.min, pos2(screen.right(), screen.bottom() - app.bar_height())) };
     let rect = full.translate(vec2(0.0, full.height() * (1.0 - t)));
+    let backdrop = if cfg!(target_os = "android") {
+        ctx.viewport_rect().translate(vec2(0.0, full.height() * (1.0 - t)))
+    } else { rect };
     let look = app.look();
     let b = &look.background;
     egui::Area::new(egui::Id::unique("now-playing"))
@@ -44,7 +47,9 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
             if !app.fullscreen {
                 super::titlebar::drag_area(ui, Rect::from_min_size(rect.min, vec2(rect.width(), super::titlebar::HEIGHT)), "now-playing");
             }
-            let painter = ui.painter_at(rect);
+            let painter = if cfg!(target_os = "android") {
+                ctx.layer_painter(ui.layer_id()).with_clip_rect(backdrop)
+            } else { ui.painter_at(rect) };
             let themed = !app.default_theme;
             let art = matches!(b.mode, BgMode::Kawarp | BgMode::CoverStatic);
             if themed && b.mode == BgMode::CoverFullbleed {
@@ -52,10 +57,10 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
                 // layout on a wide window it fills the height on the left instead and
                 // fades out toward the lyrics (reCover).
                 let solid = look.solid();
-                painter.rect_filled(rect, 0.0, solid);
+                painter.rect_filled(backdrop, 0.0, solid);
                 if let Some(track) = app.current() {
                     let side_by_side = look.cover.layout == crate::preset::Layout::LyricsOnly && rect.width() >= 900.0;
-                    let area = if side_by_side { Rect::from_min_size(rect.min, Vec2::splat(rect.height())) } else { rect };
+                    let area = if side_by_side { Rect::from_min_size(rect.min, Vec2::splat(rect.height())) } else { backdrop };
                     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
                     child.set_clip_rect(area);
                     widgets::paint_cover_fill(&child, area, &track.thumbs, Color32::from_gray((b.np_dim.clamp(0.0, 1.0) * 255.0) as u8));
@@ -69,7 +74,7 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
                 let level = if app.reactive_bg && app.playing() { app.audio.status.level() * b.reactive } else { 0.0 };
                 bg.paint(
                     &painter,
-                    rect,
+                    backdrop,
                     Params {
                         time: app.bg_time as f32,
                         blend,
@@ -80,12 +85,12 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
                     },
                 );
             } else if themed && b.mode == BgMode::Solid {
-                painter.rect_filled(rect, 0.0, look.solid());
+                painter.rect_filled(backdrop, 0.0, look.solid());
             } else {
-                painter.rect_filled(rect, 0.0, theme::lerp_color(theme::bg(), app.accent_color(), 0.25));
+                painter.rect_filled(backdrop, 0.0, theme::lerp_color(theme::bg(), app.accent_color(), 0.25));
             }
             let k = if themed { b.scrim / 0.3 } else { 1.0 };
-            super::shell::vgradient(ui.painter(), rect, theme::shade((0.18 * k).min(0.95)), theme::shade((0.42 * k).min(0.95)));
+            super::shell::vgradient(&painter, backdrop, theme::shade((0.18 * k).min(0.95)), theme::shade((0.42 * k).min(0.95)));
             if app.ambient_light && app.current().cloned().is_some_and(|track| app.video_mode(&track)) {
                 paint_glow(app, ui, rect);
             }

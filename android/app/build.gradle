@@ -4,12 +4,18 @@ plugins {
 
 // The app's version (android/version.properties) and, when present, the release key
 // (android/keystore.properties, kept out of git: storeFile, storePassword, keyAlias,
-// keyPassword). Without it, release builds are signed with the debug key.
+// keyPassword, optional storeType). Local test builds may use the debug key, but
+// CI release builds must have a permanent key so updates preserve user data.
 def version = new Properties()
 file('../version.properties').withInputStream { version.load(it) }
 def keystore = new Properties()
 def keystoreFile = file('../keystore.properties')
 if (keystoreFile.exists()) keystoreFile.withInputStream { keystore.load(it) }
+if (System.getenv('CI') == 'true'
+        && gradle.startParameter.taskNames.any { it.toLowerCase().contains('release') }
+        && !keystoreFile.exists()) {
+    throw new GradleException('Release signing key is required in CI; refusing a disposable debug-signed APK.')
+}
 
 android {
     namespace 'io.github.gabialonso.ytmrs'
@@ -33,6 +39,7 @@ android {
                 storePassword keystore['storePassword']
                 keyAlias keystore['keyAlias']
                 keyPassword keystore['keyPassword']
+                if (keystore['storeType']) storeType keystore['storeType']
             }
         }
     }

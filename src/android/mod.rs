@@ -43,6 +43,15 @@ pub extern "system" fn Java_io_github_gabialonso_ytmrs_Bridge_onDownloadTimeout(
     crate::downloads::stop_after_current();
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_gabialonso_ytmrs_Bridge_onConnectivityChanged(_env: JNIEnv, _class: JClass, online: jni::sys::jboolean) {
+    crate::network::set_online(online != 0);
+    if let Some(ctx) = CTX.get() {
+        ctx.request_repaint();
+    }
+    background::wake();
+}
+
 fn vm() -> Option<JavaVM> {
     let ctx = ndk_context::android_context();
     // SAFETY: the pointer is the process's JavaVM, valid for its whole life.
@@ -178,7 +187,7 @@ fn create(cc: &eframe::CreationContext) -> anyhow::Result<Box<dyn eframe::App>> 
 
     let status = audio.status.clone();
     let app = crate::ui::App::new(backend, audio, crate::ui::Channels { resp_rx, audio_rx, media_rx }, media, bg, cc.storage);
-    let shell = Shell { app: Arc::new(Mutex::new(app)), clock: Arc::new(Mutex::new((0.0, Instant::now()))) };
+    let shell = Shell { app: Arc::new(Mutex::new(app)), clock: Arc::new(Mutex::new((0.0, Instant::now()))), system_bar_light: None };
     background::spawn(shell.app.clone(), shell.clock.clone(), ctx, status);
     let _ = APP.set(shell.app.clone());
     Ok(Box::new(shell))
@@ -190,6 +199,7 @@ struct Shell {
     /// egui's clock at the last frame, and when that was: the background thread
     /// carries it on.
     clock: Arc<Mutex<(f64, Instant)>>,
+    system_bar_light: Option<bool>,
 }
 
 impl eframe::App for Shell {
@@ -213,7 +223,15 @@ impl eframe::App for Shell {
         if !background::visible() {
             return;
         }
-        self.app.lock().unwrap().ui(ui, frame);
+        {
+            let mut app = self.app.lock().unwrap();
+            app.ui(ui, frame);
+            let light = app.light_system_bars();
+            if self.system_bar_light != Some(light) {
+                self.system_bar_light = Some(light);
+                call("setSystemBarAppearance", "(Z)V", |_| Ok(vec![jni::objects::JValueOwned::Bool(light as u8)]));
+            }
+        }
         // egui asks for text input while a text field has focus.
         text::follow_focus(ui.ctx().output(|o| o.ime.is_some()));
         // egui-winit has no clipboard on Android: copy through the system's.
@@ -226,11 +244,9 @@ impl eframe::App for Shell {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         // The window spans the whole screen (edge to edge): lay the UI out clear of the
         // status bar, navigation bar, camera cutout and keyboard.
-        if let Some(rect) = raw.screen_rect {
-            let ppp = ctx.pixels_per_point();
-            let [l, t, r, b] = INSETS.each_ref().map(|v| v.load(Ordering::Relaxed) as f32 / ppp);
-            raw.screen_rect = Some(egui::Rect::from_min_max(rect.min + egui::vec2(l, t), rect.max - egui::vec2(r, b)));
-        }
+        let ppp = ctx.pixels_per_point();
+        let [left, top, right, bottom] = INSETS.each_ref().map(|v| v.load(Ordering::Relaxed) as f32 / ppp);
+        raw.safe_area_insets = Some(egui::SafeAreaInsets(egui::MarginF32 { left, top, right, bottom }));
         raw.events.extend(text::take());
         // The glyph atlas is as wide as the GPU's biggest texture (16384 on many phones),
         // and every row of it costs that width in memory twice (a copy in RAM, one on the

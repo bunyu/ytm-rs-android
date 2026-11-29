@@ -24,8 +24,9 @@ adb install -r android/app/build/outputs/apk/release/app-release.apk
 
 Alternatively, push this branch to your own fork and manually run the **Android APK**
 GitHub Actions workflow. It uploads the APK as an artifact; it does not publish a release.
-Without a configured keystore it uses a debug signing key, not the original author's
-release key. Do not uninstall the original app without first accounting for data loss.
+The workflow requires the permanent signing secrets documented in [SIGNING.md](SIGNING.md).
+Local builds without a configured keystore use a debug key instead. Do not uninstall
+an existing app without first accounting for data loss.
 
 ## On an Android 13+ ARM64 phone
 
@@ -56,3 +57,20 @@ Android 15+ limits background `dataSync` services to six hours. The timeout hand
 stops the service and asks the batch to stop after the current song. This is not
 durable scheduling; a later WorkManager/job-queue implementation is needed for
 automatic recovery from process death or OS time limits.
+
+## Follow-up UI and update checks
+
+- A playlist page has a visible **Download playlist** button; a playlist card's ⋯
+  menu also offers it. Confirm both fetch every page, not just the visible tracks.
+- In airplane mode, cold-launch the app. Expect an Offline banner and an Open
+  Downloads action instead of remote-page skeletons or network error toasts.
+  Saved lyrics/artwork/audio should still work. Missing saved songs get a short,
+  useful explanation without skipping through the whole queue.
+- Reconnect without restarting: confirm the current page refreshes and the banner
+  disappears. Real disk/authentication errors should not be hidden as offline errors.
+- On Android 13 and 15+, test light and dark pages and Now playing, in portrait and
+  landscape. Backgrounds should extend behind status/navigation bars and cutouts,
+  while buttons and lyrics stay within the safe area. System icons should contrast.
+- After migrating once from the temporary-key APK, install a later permanently
+  signed workflow build over this one. Confirm it offers Update and keeps downloads,
+  settings and sign-in. Never uninstall as part of this update test.

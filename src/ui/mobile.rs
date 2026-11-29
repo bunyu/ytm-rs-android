@@ -714,6 +714,11 @@ pub(super) fn title_size(ctx: &egui::Context, desktop: f32) -> f32 {
 }
 
 impl App {
+    /// The now-playing surface is dark even when the pages use a light theme.
+    pub fn light_system_bars(&self) -> bool {
+        theme::light() && !self.np_open
+    }
+
     /// The phone's Back: closes a dialog or now playing, else goes back a page. False when
     /// there's nowhere back to go (the app then goes to the background, as Home does).
     pub fn phone_back(&mut self) -> bool {

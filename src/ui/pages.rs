@@ -24,6 +24,9 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     }
     ui.set_opacity(0.15 + 0.85 * t);
     let page = app.page.clone();
+    if !crate::network::online() {
+        offline_banner(app, ui);
+    }
     // Each page (each album, each search) keeps its own scroll position.
     let mut area = egui::ScrollArea::vertical().id_salt(("page", &page)).auto_shrink(false);
     super::mobile::page_scroll(ui, ("page", &page), app.back.len());
@@ -41,6 +44,17 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     let out = area.show(ui, |ui| {
         ui.set_max_width((ui.available_width() - 20.0).max(0.0));
         ui.add_space(if super::mobile::phone(ui.ctx()) { 0.0 } else { 18.0 * (1.0 - t) });
+        if !crate::network::online() && !cached_page(app, &page) {
+            ui.add_space(36.0);
+            ui.label(RichText::new("Your music is still here").font(theme::bold(24.0)).color(theme::text()));
+            ui.add_space(10.0);
+            ui.label(RichText::new("This page needs a connection. Downloaded songs and saved lyrics are ready to play offline.").color(theme::text_dim()));
+            ui.add_space(16.0);
+            if pill(ui, "Open Downloads", Some(icon::DOWNLOAD), true).clicked() {
+                app.actions.push(Action::Go(Page::Library(LibTab::Downloads)));
+            }
+            return;
+        }
         match &page {
             Page::Home => home(app, ui, now),
             Page::Explore => explore(app, ui, now),
@@ -56,7 +70,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     });
     selection_bar(app, ui.ctx(), &page, out.inner_rect);
     // Infinite scroll on home: fetch the next shelves when nearing the bottom.
-    if page == Page::Home {
+    if page == Page::Home && crate::network::online() {
         let remaining = out.content_size.y - (out.state.clamped_offset().y + out.inner_rect.height());
         if let Some(h) = &mut app.home {
             // A failed fetch reports nothing (it's a quiet request): allow a retry later.
@@ -71,6 +85,37 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
             }
         }
     }
+}
+
+fn cached_page(app: &App, page: &Page) -> bool {
+    match page {
+        Page::Home => app.home.is_some(),
+        Page::Explore => app.explore.is_some(),
+        Page::Search(query) => app.search.as_ref().is_some_and(|r| &r.query == query),
+        Page::Album(id) | Page::Playlist(id) => app.opened(id).is_some(),
+        Page::Artist(id) => app.artist.as_ref().is_some_and(|a| &a.id == id),
+        Page::Library(LibTab::Downloads) | Page::Settings => true,
+        Page::Library(LibTab::History) => app.history.is_some(),
+        Page::Library(LibTab::Uploads) => app.uploads.is_some(),
+        Page::Library(LibTab::Songs) => app.opened(super::LIKED_MUSIC).is_some(),
+        Page::Library(_) => app.library.is_some(),
+        Page::Transfer | Page::Jam => false,
+    }
+}
+
+fn offline_banner(app: &mut App, ui: &mut Ui) {
+    egui::Frame::new().fill(theme::panel(0.6)).corner_radius(12.0).inner_margin(12.0).show(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("Offline").font(theme::semibold(14.0)).color(theme::text()));
+            ui.label(RichText::new("Downloaded music is available").color(theme::text_dim()));
+            if app.page != Page::Library(LibTab::Downloads)
+                && pill(ui, "Downloads", Some(icon::DOWNLOAD), false).clicked()
+            {
+                app.actions.push(Action::Go(Page::Library(LibTab::Downloads)));
+            }
+        });
+    });
+    ui.add_space(10.0);
 }
 
 /// What every song row needs from the app, gathered once per frame.
@@ -112,7 +157,9 @@ impl Rows {
 /// A page's data hasn't arrived: shimmering placeholders while it loads, a retry if the
 /// request failed.
 fn placeholder(app: &mut App, ui: &mut Ui, now: f64, rows: usize, card: f32) {
-    if app.load_failed {
+    if !crate::network::online() {
+        ui.label(RichText::new("Connect to refresh this page. Your downloaded music is available offline.").color(theme::text_dim()));
+    } else if app.load_failed {
         ui.add_space(40.0);
         ui.label(RichText::new("Couldn't load this page").color(theme::text_dim()));
         ui.add_space(12.0);
@@ -629,6 +676,13 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                     ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
                     let target = if is_album { Target::Album(id.to_owned()) } else { Target::Playlist(id.to_owned()) };
                     play_pill(ui, acts, &target, tracks);
+                    let downloading = crate::downloads::progress().is_some();
+                    let label = if downloading { "Downloading…" } else if is_album { "Download album" } else { "Download playlist" };
+                    ui.add_enabled_ui(!downloading && crate::network::online(), |ui| {
+                        if pill(ui, label, Some(icon::DOWNLOAD), false).clicked() {
+                            acts.push(Action::DownloadCollection(target.clone()));
+                        }
+                    });
                     if pill(ui, "Shuffle", Some(icon::SHUFFLE), false).clicked() && !tracks.is_empty() {
                         let mut t = tracks.clone();
                         super::shuffle(&mut t);

@@ -20,6 +20,7 @@ public final class Bridge {
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static TextInput textInput;
     private static boolean visible;
+    private static boolean connectivityStarted;
 
     private Bridge() {}
 
@@ -27,6 +28,22 @@ public final class Bridge {
         app = a.getApplicationContext();
         activity = new WeakReference<>(a);
         Player.get(app);
+        if (!connectivityStarted) {
+            connectivityStarted = true;
+            android.net.ConnectivityManager manager = app.getSystemService(android.net.ConnectivityManager.class);
+            Runnable update = () -> {
+                android.net.NetworkCapabilities caps = manager.getNetworkCapabilities(manager.getActiveNetwork());
+                onConnectivityChanged(caps != null
+                        && caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                        && caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED));
+            };
+            manager.registerDefaultNetworkCallback(new android.net.ConnectivityManager.NetworkCallback() {
+                @Override public void onAvailable(android.net.Network network) { main.post(update); }
+                @Override public void onLost(android.net.Network network) { main.post(update); }
+                @Override public void onCapabilitiesChanged(android.net.Network network, android.net.NetworkCapabilities caps) { main.post(update); }
+            });
+            update.run();
+        }
     }
 
     static void detach(Activity a) {
@@ -109,6 +126,19 @@ public final class Bridge {
         main.post(() -> DownloadService.finish(app));
     }
 
+    public static void setSystemBarAppearance(boolean light) {
+        main.post(() -> {
+            Activity a = activity.get();
+            if (a == null) return;
+            android.view.WindowInsetsController controller = a.getWindow().getInsetsController();
+            if (controller != null) {
+                int mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                controller.setSystemBarsAppearance(light ? mask : 0, mask);
+            }
+        });
+    }
+
     // ------------------------------------------------------------ Java → Rust
 
     static final int LOGIN_OK = 0, LOGIN_CANCELLED = 1, LOGIN_FAILED = 2;
@@ -129,6 +159,7 @@ public final class Bridge {
     static native void onClosing();
 
     static native void onDownloadTimeout();
+    static native void onConnectivityChanged(boolean online);
 
     static final int KEY_BACKSPACE = 0, KEY_ENTER = 1, KEY_DELETE = 2;
 

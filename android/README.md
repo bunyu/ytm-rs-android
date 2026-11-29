@@ -36,8 +36,10 @@ connected, set `ANDROID_SERIAL` for `--install`.
 ## Releases
 
 The app's version is `version.properties`; releases are tagged `android-v<versionName>`.
-Release builds are signed with the key `keystore.properties` names (`storeFile`,
-`storePassword`, `keyAlias`, `keyPassword`; not in git), or with the debug key without it.
+Local release builds use the key `keystore.properties` names (`storeFile`,
+`storePassword`, `keyAlias`, `keyPassword`, optional `storeType`; not in git), or the
+debug key without it. CI requires the permanent key, verifies its public certificate
+and automatically increases the update version. See [SIGNING.md](SIGNING.md).
 
 ## Limits
 

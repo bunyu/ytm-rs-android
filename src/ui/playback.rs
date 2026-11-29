@@ -32,7 +32,7 @@ impl App {
     /// Ask for romanization/translation of the shown source once, when they're switched on
     /// and some line needs one the lyrics don't ship.
     pub(super) fn request_lyric_extras(&mut self) {
-        if !(self.show_roman || self.show_trans) {
+        if !crate::network::online() || !(self.show_roman || self.show_trans) {
             return;
         }
         let Some(l) = self.lyric_choice() else { return };

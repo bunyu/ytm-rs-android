@@ -100,6 +100,10 @@ pub enum Req {
 }
 
 impl Req {
+    fn needs_network(&self) -> bool {
+        !matches!(self, Req::Play { .. } | Req::Lyrics(_) | Req::Art { .. } | Req::Logout)
+    }
+
     fn name(&self) -> &'static str {
         match self {
             Req::Home(_) | Req::HomeMore(_) => "Loading home",
@@ -319,6 +323,8 @@ pub enum Resp {
     /// A past search left the account's history; the list already shows it gone.
     SearchForgotten,
     Error(String),
+    /// Expected lack of connectivity, shown as a page state rather than a toast.
+    Offline,
 }
 
 impl Resp {
@@ -484,6 +490,24 @@ type SongCell = Arc<tokio::sync::OnceCell<Option<Track>>>;
 // tagging/index writes. Shared by single-song and collection requests.
 static DOWNLOAD_TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+#[cfg(test)]
+mod offline_request_tests {
+    use super::*;
+
+    #[test]
+    fn offline_requests_keep_local_playback_and_art_but_not_remote_collections() {
+        assert!(!Req::Play {
+            video_id: "saved".into(), generation: 1, at: std::time::Duration::ZERO,
+            report: false, song_of: None, song: None,
+        }.needs_network());
+        assert!(!Req::Art { key: "saved".into(), url: "https://example.com/art".into() }.needs_network());
+        assert!(!Req::Logout.needs_network());
+        assert!(Req::Playlist { id: "PL".into(), load: 1, stream: false }.needs_network());
+        assert!(Req::DownloadCollection(Target::Playlist("PL".into())).needs_network());
+        assert!(Req::Home(None).needs_network());
+    }
+}
+
 /// How long a play waits for a music video's song version before playing the video.
 const PLAY_SONG_WAIT: std::time::Duration = std::time::Duration::from_millis(2500);
 /// A prefetch has until the song before it ends.
@@ -647,6 +671,16 @@ impl Backend {
     }
 
     pub fn request(&self, req: Req) {
+        if !crate::network::online() && req.needs_network() {
+            if let Req::Album { id, load } | Req::Playlist { id, load, .. } = &req {
+                let _ = self.tx.send(Resp::ended(id.clone(), *load));
+            }
+            if !req.quiet() {
+                let _ = self.tx.send(Resp::Offline);
+            }
+            self.wake();
+            return;
+        }
         let (what, quiet) = (req.name(), req.quiet());
         let play_gen = match &req {
             Req::Play { generation, .. } => Some(*generation),
@@ -776,6 +810,7 @@ impl Backend {
                     }).await?;
                     let bytes = match saved {
                         Some(bytes) => bytes::Bytes::from(bytes),
+                        None if !crate::network::online() => return Ok(None),
                         None => self.http().get(&url).send().await?.error_for_status()?.bytes().await?,
                     };
                     let art = tokio::task::spawn_blocking(move || crate::art::process(&bytes)).await??;
@@ -822,7 +857,7 @@ impl Backend {
                     let total = tracks.len();
                     let (mut done, mut skipped, mut failed) = (0, 0, Vec::new());
                     for (i, t) in tracks.into_iter().enumerate() {
-                        if job.stopping() { break; }
+                        if job.stopping() || !crate::network::online() { break; }
                         job.update(&t.title, i, total, failed.len());
                         self.wake();
                         if crate::downloads::path(&t.id).is_some() {
@@ -833,7 +868,7 @@ impl Backend {
                             skipped += 1;
                         } else {
                             let mut result = self.download(&t, None).await;
-                            if result.is_err() && !job.stopping() {
+                            if result.is_err() && !job.stopping() && crate::network::online() {
                                 tokio::time::sleep(std::time::Duration::from_secs(1)).await;
                                 result = self.download(&t, None).await;
                             }
@@ -844,6 +879,9 @@ impl Backend {
                                     let _ = self.tx.send(Resp::Downloaded { title: t.title.clone(), path });
                                 }
                                 Err(e) => {
+                                    if !crate::network::online() && crate::network::transport_error(&e) {
+                                        break;
+                                    }
                                     log::warn!("download {} failed: {e:#}", t.id);
                                     failed.push(t.title.clone());
                                 }
@@ -852,7 +890,7 @@ impl Backend {
                         job.update(&t.title, i + 1, total, failed.len());
                         self.wake();
                     }
-                    Resp::DownloadsFinished { done, skipped, failed, stopped: job.stopping() }
+                    Resp::DownloadsFinished { done, skipped, failed, stopped: job.stopping() || !crate::network::online() }
                 }
                 Req::Play { video_id, generation, at, report, song_of, song } => match self.start_playback(&video_id, song_of.as_ref(), song, generation, at, report).await {
                     Ok(()) => return Ok(None),
@@ -968,7 +1006,11 @@ impl Backend {
         .await;
         res.unwrap_or_else(|e| {
             log::warn!("{what} failed: {e:#}");
-            (!quiet).then(|| Resp::Error(format!("{what} failed: {e}")))
+            (!quiet).then(|| if !crate::network::online() && crate::network::transport_error(&e) {
+                Resp::Offline
+            } else {
+                Resp::Error(format!("{what} failed: {e}"))
+            })
         })
     }
 
@@ -1091,6 +1133,9 @@ impl Backend {
     /// A song's lyrics. A downloaded song's are kept: shown at once from what was saved
     /// (offline too), and saved again from a fresh look in the background.
     async fn lyrics_for(&self, t: &Track) -> LyricsSet {
+        if !crate::network::online() {
+            return crate::downloads::saved_lyrics(&t.id).unwrap_or_default();
+        }
         if crate::downloads::path(&t.id).is_none() {
             return self.fetch_lyrics(t).await;
         }
@@ -1260,7 +1305,7 @@ impl Backend {
         // header); from the top, the non-seekable one starts sooner.
         let seek = !at.is_zero();
         let shared2 = shared.clone();
-        let report = (report && self.is_logged_in() && reports_plays()).then(|| (self.clone(), video_id.to_owned()));
+        let report = (report && crate::network::online() && self.is_logged_in() && reports_plays()).then(|| (self.clone(), video_id.to_owned()));
         let open = move || -> anyhow::Result<crate::audio::TrackDecoder> {
             let mut d = stream::decoder(shared.clone(), seek)?;
             if seek {
@@ -1364,6 +1409,9 @@ impl Backend {
         // Its song version downloaded from Now playing: from the file, no lookup (offline too).
         if let Some(song) = crate::downloads::song_for(listed) {
             return Some(song);
+        }
+        if !crate::network::online() {
+            return None;
         }
         let start = std::time::Instant::now();
         // Premium gets YouTube's own pair; a search needs the video's length to be sure.
@@ -1492,6 +1540,7 @@ impl Backend {
     /// the solver it needs. Playback without Premium takes Opus where there is one;
     /// downloads stay AAC, which saves as a tagged .m4a.
     async fn resolve(&self, video_id: &str, best: bool) -> anyhow::Result<(Source, ResolvedStream)> {
+        anyhow::ensure!(crate::network::online(), "This song isn't downloaded. Connect to stream it, or choose a song in Downloads.");
         let hq = best || self.hq.load(Ordering::Relaxed);
         if best
             && !self.jsc.ready()
@@ -1569,6 +1618,9 @@ impl Backend {
     /// or age-restricted song doesn't wait for the Premium check or the solver setup that
     /// each new YouTube player version needs (~5 s, every few days).
     pub fn warm_signed_in(&self) {
+        if !crate::network::online() {
+            return;
+        }
         let this = self.clone();
         self.rt.spawn(async move {
             let Some(session) = this.api.account() else { return };

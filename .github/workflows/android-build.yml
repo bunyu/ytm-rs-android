@@ -6,12 +6,48 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   apk:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
+      - name: Restore permanent signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import base64, os, pathlib
+          key, password = os.environ["KEYSTORE_BASE64"], os.environ["KEYSTORE_PASSWORD"]
+          if not key or not password:
+              raise SystemExit("Missing permanent signing secrets. Refusing a temporary signing key.")
+          os.umask(0o077)
+          store = pathlib.Path(os.environ["RUNNER_TEMP"]) / "ytm-release.p12"
+          store.write_bytes(base64.b64decode(key, validate=True))
+          # The generated password is hexadecimal, so Java properties need no escaping.
+          if not password.isascii() or not password.isalnum():
+              raise SystemExit("Signing password must be ASCII alphanumeric.")
+          pathlib.Path("android/keystore.properties").write_text(
+              f"storeFile={store}\nstoreType=PKCS12\nstorePassword={password}\n"
+              f"keyAlias=ytm-rs\nkeyPassword={password}\n"
+          )
+          PY
+      - name: Set update version
+        run: |
+          python3 - <<'PY'
+          import os, pathlib
+          path = pathlib.Path("android/version.properties")
+          props = dict(line.split("=", 1) for line in path.read_text().splitlines() if "=" in line and not line.startswith("#"))
+          run = int(os.environ["GITHUB_RUN_NUMBER"])
+          # A new workflow run always has a higher code; Rust's About page and
+          # Gradle consume the same file so they show the identical build version.
+          path.write_text(f"versionName={props['versionName']}+build.{run}\nversionCode={100000 + run}\n")
+          PY
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -34,8 +70,25 @@ jobs:
         run: |
           export LIBCLANG_PATH="$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/lib"
           android/build.sh release
+      - name: Verify APK signature and permanent identity
+        run: |
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs \
+            android/app/build/outputs/apk/release/app-release.apk > "$RUNNER_TEMP/apk-certificate.txt"
+          python3 - <<'PY'
+          import os, pathlib, re
+          report = (pathlib.Path(os.environ["RUNNER_TEMP"]) / "apk-certificate.txt").read_text()
+          match = re.search(r"Signer #1 certificate SHA-256 digest: ([0-9a-fA-F]+)", report)
+          expected = pathlib.Path("android/signing-certificate.sha256").read_text().strip().lower()
+          if not match or match[1].lower() != expected:
+              raise SystemExit("APK signing certificate does not match the permanent identity.")
+          print("APK signature verified; permanent signing certificate matches.")
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: ytm-rs-android-arm64
           path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
+      - name: Remove signing material from runner
+        if: always()
+        run: |
+          rm -f android/keystore.properties "$RUNNER_TEMP/ytm-release.p12"

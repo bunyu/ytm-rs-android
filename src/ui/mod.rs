@@ -281,6 +281,7 @@ pub struct App {
     uploads: Option<Vec<Track>>,
     /// Library › Downloads, read from the download index when the tab opens.
     downloads: Option<Vec<Track>>,
+    network_online: bool,
     /// Files chosen in the upload dialog, handed over from its thread.
     picked_uploads: Arc<std::sync::Mutex<Option<Vec<std::path::PathBuf>>>>,
     liked: HashSet<String>,
@@ -507,6 +508,7 @@ impl App {
             crate::transfer::Transfer::new(backend.data_dir(), Arc::new(move || b.wake()))
         };
         let mut app = Self {
+            network_online: crate::network::online(),
             backend,
             audio,
             ch,
@@ -932,6 +934,20 @@ impl App {
     /// integrations. `now` is egui's clock. The Android build also runs it while the
     /// app has no window (screen off), when eframe runs no frames.
     pub fn tick(&mut self, ctx: &egui::Context, now: f64) {
+        let online = crate::network::online();
+        if online != self.network_online {
+            self.network_online = online;
+            self.loading = false;
+            self.home_loading = false;
+            self.load_failed = false;
+            if online {
+                self.refresh();
+                if self.logged_in {
+                    self.request_library();
+                    self.backend.request(Req::Account);
+                }
+            }
+        }
         self.sync_look();
         self.pump(now);
         self.skip_segments(ctx, now);
