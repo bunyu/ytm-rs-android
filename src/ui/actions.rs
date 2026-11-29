@@ -14,7 +14,7 @@ impl App {
         if !crate::network::online() {
             match &a {
                 Action::Download(_) | Action::DownloadCollection(_) => {
-                    self.toast("Connect to the internet to download music.");
+                    self.show_error("Connect to the internet to download music.");
                     return;
                 }
                 Action::Radio(t) if crate::downloads::path(&t.id).is_some() => {
@@ -22,14 +22,14 @@ impl App {
                     return;
                 }
                 Action::Radio(_) => {
-                    self.toast("Radio needs an internet connection. Your saved songs are in Downloads.");
+                    self.show_error("Radio needs an internet connection. Your saved songs are in Downloads.");
                     return;
                 }
                 Action::Like(_, _) | Action::LikeHeard(_) | Action::LikeMany(_, _)
                 | Action::Dislike(_) | Action::AddToPlaylist(_) | Action::RemoveFromPlaylist(_)
                 | Action::PlaylistMove { .. } | Action::NewPlaylist(_) | Action::EditPlaylist
                 | Action::Collaborate | Action::DeletePlaylist | Action::SaveCollection(_, _) => {
-                    self.toast("Connect to the internet to update your library.");
+                    self.show_error("Connect to the internet to update your library.");
                     return;
                 }
                 _ => {}

@@ -9,6 +9,7 @@ mod collections;
 mod dev;
 mod dialogs;
 mod find;
+mod feedback;
 mod integrations;
 mod jam;
 mod karaoke;
@@ -254,6 +255,7 @@ pub struct App {
     loading: bool,
     /// The current page's request failed with nothing cached: show a retry, not a skeleton.
     load_failed: bool,
+    problem: Option<feedback::Problem>,
     search_text: String,
     suggestions: (String, Vec<crate::ytm::Suggestion>),
     /// The suggestion picked with the arrow keys, which Enter searches.
@@ -535,6 +537,7 @@ impl App {
             page_changed: 0.0,
             loading: false,
             load_failed: false,
+            problem: None,
             search_text: String::new(),
             suggestions: Default::default(),
             suggest_sel: None,
@@ -801,6 +804,7 @@ impl App {
     /// each visit (things change outside the app: likes, other devices, new releases),
     /// showing the cached copy meanwhile.
     fn page_loaded(&mut self) {
+        self.problem = None;
         self.page_changed = -1.0; // stamped with the frame time on the next pass
         // The search box holds the query of the search page you're on, and is empty elsewhere.
         self.search_text = match &self.page {
@@ -921,7 +925,12 @@ impl App {
     }
 
     fn toast(&mut self, msg: impl Into<String>) {
-        self.toast = Some((msg.into(), -1.0));
+        let msg = msg.into();
+        if cfg!(target_os = "android") && feedback::connection_error(&msg) {
+            self.show_error(msg);
+            return;
+        }
+        self.toast = Some((msg, -1.0));
     }
 
 
@@ -941,6 +950,9 @@ impl App {
             self.home_loading = false;
             self.load_failed = false;
             if online {
+                if self.problem.is_some_and(|p| p.kind == feedback::Kind::Connection) {
+                    self.problem = None;
+                }
                 self.refresh();
                 if self.logged_in {
                     self.request_library();

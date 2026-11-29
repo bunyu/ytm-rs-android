@@ -27,6 +27,11 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     if !crate::network::online() {
         offline_banner(app, ui);
     }
+    // Expected offline state already has its own banner. Other failures, including
+    // stringified network errors, need persistent recovery UI rather than toasts.
+    if crate::network::online() || app.problem.is_some_and(|p| p.kind != super::feedback::Kind::Connection) {
+        super::feedback::banner(app, ui);
+    }
     // Each page (each album, each search) keeps its own scroll position.
     let mut area = egui::ScrollArea::vertical().id_salt(("page", &page)).auto_shrink(false);
     super::mobile::page_scroll(ui, ("page", &page), app.back.len());

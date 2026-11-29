@@ -46,7 +46,7 @@ impl App {
                 AudioEvent::Ending { .. } => {}
                 AudioEvent::Interrupted { generation, at, reason } if generation == self.generation => self.recover(at, &reason),
                 AudioEvent::Interrupted { .. } => {}
-                AudioEvent::Error(e) => self.toast(e),
+                AudioEvent::Error(e) => self.show_error(e),
             }
         }
         while let Ok(ev) = self.ch.media_rx.try_recv() {
@@ -200,7 +200,20 @@ impl App {
             }
             Resp::DownloadsFinished { done, skipped, failed, stopped } => {
                 if stopped && !crate::network::online() {
-                    self.toast("Downloads paused while offline. Start the playlist download again when connected; saved songs will be skipped.");
+                    self.show_error("Downloads paused while offline. Start the playlist download again when connected; saved songs will be skipped.");
+                    if self.page == Page::Library(LibTab::Downloads) {
+                        self.downloads = Some(crate::downloads::all());
+                    }
+                    return;
+                }
+                if cfg!(target_os = "android") && !failed.is_empty() {
+                    log::warn!("downloads: {done} saved, {skipped} skipped; failed: {}", failed.join(", "));
+                    self.problem = Some(super::feedback::Problem {
+                        kind: super::feedback::Kind::Downloads,
+                        title: "Some songs weren't downloaded",
+                        message: "Already saved songs are still available. Start the playlist download again to retry the missing songs.",
+                        playback: false,
+                    });
                     if self.page == Page::Library(LibTab::Downloads) {
                         self.downloads = Some(crate::downloads::all());
                     }
@@ -397,7 +410,7 @@ impl App {
             Resp::SwitchedChannel { page_id, epoch, error } => {
                 let name = self.switching_to.take().unwrap_or_else(|| "another channel".to_owned());
                 match error {
-                    Some(e) => self.toast(e),
+                    Some(e) => self.show_error(e),
                     None => {
                         // Everything reloads as after signing in, but it's the same sign-in
                         // with the same channels: only which one is used changed.
@@ -522,6 +535,14 @@ impl App {
     fn on_play_error(&mut self, generation: u64, msg: String) {
         if generation == self.generation {
             self.buffering = false;
+            if cfg!(target_os = "android") {
+                self.skip_streak = 0;
+                self.show_error(msg);
+                if let Some(p) = &mut self.problem {
+                    p.playback = true;
+                }
+                return;
+            }
             if !crate::network::online()
                 && self.current_id().is_none_or(|id| crate::downloads::path(id).is_none() && crate::downloads::song_for(id).is_none())
             {
@@ -612,7 +633,7 @@ impl App {
             h.loading_more = None;
             h.picks_loading = false;
         }
-        self.toast(e);
+        self.show_error(e);
     }
 }
 

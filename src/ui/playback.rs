@@ -232,7 +232,10 @@ impl App {
         self.resume_at = Some(at);
         self.buffering = false;
         let title = self.current().map(|t| t.title.clone()).unwrap_or_default();
-        self.toast(format!("Lost the connection while playing \"{title}\". Press play to pick up where it stopped."));
+        self.show_error(format!("Lost the connection while playing \"{title}\". Press play to pick up where it stopped."));
+        if let Some(p) = &mut self.problem {
+            p.playback = true;
+        }
     }
 
     pub(super) fn play_current(&mut self) {

@@ -126,19 +126,6 @@ public final class Bridge {
         main.post(() -> DownloadService.finish(app));
     }
 
-    public static void setSystemBarAppearance(boolean light) {
-        main.post(() -> {
-            Activity a = activity.get();
-            if (a == null) return;
-            android.view.WindowInsetsController controller = a.getWindow().getInsetsController();
-            if (controller != null) {
-                int mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                        | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                controller.setSystemBarsAppearance(light ? mask : 0, mask);
-            }
-        });
-    }
-
     // ------------------------------------------------------------ Java → Rust
 
     static final int LOGIN_OK = 0, LOGIN_CANCELLED = 1, LOGIN_FAILED = 2;

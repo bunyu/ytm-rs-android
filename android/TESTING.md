@@ -68,9 +68,15 @@ automatic recovery from process death or OS time limits.
   useful explanation without skipping through the whole queue.
 - Reconnect without restarting: confirm the current page refreshes and the banner
   disappears. Real disk/authentication errors should not be hidden as offline errors.
-- On Android 13 and 15+, test light and dark pages and Now playing, in portrait and
-  landscape. Backgrounds should extend behind status/navigation bars and cutouts,
-  while buttons and lyrics stay within the safe area. System icons should contrast.
+- On Android 13 and 15+, test pages and Now playing in portrait and landscape.
+  The original reserved status/navigation bar margins are restored: the app must
+  not paint behind system bars or place controls beneath them. Black bars are intentional.
+- Trigger a failed page load while Android still thinks it is connected (e.g. an
+  unavailable DNS/VPN endpoint). Expect an inline connection panel, not a technical
+  error toast. Repeat for audio interruption and missing offline songs, including
+  while Now playing is open. Check Downloads, Try again and Dismiss actions.
+- Confirm real storage and account failures have their own helpful panels and are
+  not disguised as connectivity problems. Check the log retains technical details.
 - After migrating once from the temporary-key APK, install a later permanently
   signed workflow build over this one. Confirm it offers Update and keeps downloads,
   settings and sign-in. Never uninstall as part of this update test.

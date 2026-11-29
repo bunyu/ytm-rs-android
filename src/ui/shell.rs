@@ -59,9 +59,6 @@ pub fn base_color(app: &App) -> Color32 {
 
 pub fn background(app: &mut App, ui: &mut Ui, screen: Rect, now: f64, only: Option<Rect>) {
     use crate::preset::BgMode;
-    // Controls use content_rect, but the backdrop must also fill the Android bars
-    // and cutout margins. Otherwise the GL clear colour shows there as black.
-    let screen = if cfg!(target_os = "android") { ui.ctx().viewport_rect() } else { screen };
     let dt = (now - app.last_frame).clamp(0.0, 0.1);
     app.last_frame = now;
     let look = app.look();
@@ -76,12 +73,9 @@ pub fn background(app: &mut App, ui: &mut Ui, screen: Rect, now: f64, only: Opti
     if moving {
         app.bg_time += dt * b.speed as f64;
     }
-    let base_painter = if cfg!(target_os = "android") { ui.ctx().layer_painter(ui.layer_id()) } else { ui.painter().clone() };
     let painter = match only {
-        Some(r) => base_painter.with_clip_rect(if cfg!(target_os = "android") {
-            Rect::from_min_max(pos2(screen.left(), r.top()), screen.max)
-        } else { r }),
-        None => base_painter.with_clip_rect(screen),
+        Some(r) => ui.painter().with_clip_rect(r),
+        None => ui.painter().clone(),
     };
     // Windows' material shows through instead of the theme's colour, lightly tinted.
     if !app.default_theme && crate::backdrop::shows(look) {
