@@ -246,7 +246,7 @@ impl eframe::App for Shell {
         // status bar, navigation bar, camera cutout and keyboard.
         let ppp = ctx.pixels_per_point();
         let [left, top, right, bottom] = INSETS.each_ref().map(|v| v.load(Ordering::Relaxed) as f32 / ppp);
-        raw.safe_area_insets = Some(egui::SafeAreaInsets(egui::MarginF32 { left, top, right, bottom }));
+        raw.safe_area_insets = Some(egui::SafeAreaInsets(egui::epaint::MarginF32 { left, top, right, bottom }));
         raw.events.extend(text::take());
         // The glyph atlas is as wide as the GPU's biggest texture (16384 on many phones),
         // and every row of it costs that width in memory twice (a copy in RAM, one on the
